@@ -144,20 +144,38 @@ function M.setup()
 		})
 	end, { desc = "Open location list with ANSI codes stripped" })
 
-	-- <C-x> in native location list window to delete item
+	-- <C-x> in native quickfix / location list window to delete item
 	vim.api.nvim_create_autocmd("FileType", {
 		pattern = "qf",
-		callback = function()
-			local title = vim.fn.getloclist(0, { title = 0 }).title or ""
-			if title:find("Location List") or title:find("Restored") then
+		callback = function(ev)
+			local wininfo = vim.fn.getwininfo(vim.api.nvim_get_current_win())[1]
+			local is_loclist = wininfo and wininfo.loclist == 1
+			if is_loclist then
 				vim.keymap.set("n", "<C-x>", function()
 					local curline = vim.fn.line(".")
-					local loclist = vim.fn.getloclist(0)
+					local info = vim.fn.getloclist(0, { items = 0, title = 0 })
+					local loclist = info.items or {}
 					if #loclist == 0 then return end
 					table.remove(loclist, curline)
 					protect.remove_loclist(curline)
-					vim.fn.setloclist(0, loclist, "r")
-				end, { buffer = true, desc = "Delete loclist item" })
+					vim.fn.setloclist(0, {}, "r", { items = loclist, title = info.title })
+					if #loclist > 0 then
+						pcall(vim.api.nvim_win_set_cursor, 0, { math.min(curline, #loclist), 0 })
+					end
+				end, { buffer = ev.buf, desc = "Delete loclist item" })
+			else
+				vim.keymap.set("n", "<C-x>", function()
+					local curline = vim.fn.line(".")
+					local info = vim.fn.getqflist({ items = 0, title = 0 })
+					local qflist = info.items or {}
+					if #qflist == 0 then return end
+					table.remove(qflist, curline)
+					protect.remove_qf(curline)
+					vim.fn.setqflist({}, "r", { items = qflist, title = info.title })
+					if #qflist > 0 then
+						pcall(vim.api.nvim_win_set_cursor, 0, { math.min(curline, #qflist), 0 })
+					end
+				end, { buffer = ev.buf, desc = "Delete quickfix item" })
 			end
 		end,
 	})

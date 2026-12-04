@@ -3,17 +3,44 @@ local protect = require("loccy.protect")
 local M = {}
 
 local function strip_ansi(s)
-	return (s or ""):gsub("\27%[[%d;]+m", "")
+	return (s or ""):gsub("\27%[[%d;]*[A-Za-z]", "")
 end
 
 local function parse_selection(sel)
 	local clean = strip_ansi(sel)
 	local bufnr = tonumber(clean:match("^%[(%d+)%]"))
-	local lnum, text = clean:match(":(%d+):%d+:%s*(.*)$")
+	local lnum, col, text = clean:match(":(%d+):(%d+): ?(.*)$")
 	if not lnum then
-		lnum, text = clean:match(":(%d+):%s*(.*)$")
+		lnum, text = clean:match(":(%d+): ?(.*)$")
 	end
-	return bufnr, tonumber(lnum), text
+	return bufnr, tonumber(lnum), tonumber(col), text
+end
+
+local function find_match(items, to_remove, bufnr, lnum, col, text)
+	local trimmed_text = text and vim.trim(text) or nil
+	-- Pass 1: exact text + col; Pass 2: trimmed text + col; Pass 3: trimmed text (ignore col)
+	for pass = 1, 3 do
+		for i, item in ipairs(items) do
+			if not to_remove[i] then
+				local item_text = strip_ansi((item.text or ""):gsub("\r?\n", " "))
+				local buf_ok = (not bufnr or item.bufnr == bufnr)
+				local line_ok = (not lnum or item.lnum == lnum)
+				local col_ok = (pass == 3 or not col or item.col == col)
+				local text_ok
+				if not text then
+					text_ok = true
+				elseif pass == 1 then
+					text_ok = (item_text == text)
+				else
+					text_ok = (vim.trim(item_text) == trimmed_text)
+				end
+				if buf_ok and line_ok and col_ok and text_ok then
+					return i
+				end
+			end
+		end
+	end
+	return nil
 end
 
 local function remove_selected(items, selected, on_remove)
@@ -23,18 +50,10 @@ local function remove_selected(items, selected, on_remove)
 
 	local to_remove = {}
 	for _, sel in ipairs(selected) do
-		local bufnr, lnum, text = parse_selection(sel)
-		for i, item in ipairs(items) do
-			if not to_remove[i] then
-				local item_text = strip_ansi((item.text or ""):gsub("\r?\n", " "))
-				if (not bufnr or item.bufnr == bufnr)
-					and (not lnum or item.lnum == lnum)
-					and (not text or item_text == text)
-				then
-					to_remove[i] = true
-					break
-				end
-			end
+		local bufnr, lnum, col, text = parse_selection(sel)
+		local idx = find_match(items, to_remove, bufnr, lnum, col, text)
+		if idx then
+			to_remove[idx] = true
 		end
 	end
 
@@ -57,9 +76,10 @@ end
 --- Delete selected item(s) from the quickfix list (for fzf-lua action with `reload = true`).
 --- @param selected string[]
 function M.delete_qf(selected)
-	local items = vim.fn.getqflist()
+	local info = vim.fn.getqflist({ items = 0, title = 0 })
+	local items = info.items or {}
 	if remove_selected(items, selected, protect.remove_qf) then
-		vim.fn.setqflist({}, "r", { items = items })
+		vim.fn.setqflist({}, "r", { items = items, title = info.title })
 	end
 end
 
@@ -72,9 +92,10 @@ function M.delete_loclist(selected)
 		winid = 0
 	end
 
-	local items = vim.fn.getloclist(winid)
+	local info = vim.fn.getloclist(winid, { items = 0, title = 0 })
+	local items = info.items or {}
 	if remove_selected(items, selected, protect.remove_loclist) then
-		vim.fn.setloclist(winid, {}, "r", { items = items })
+		vim.fn.setloclist(winid, {}, "r", { items = items, title = info.title })
 	end
 end
 
